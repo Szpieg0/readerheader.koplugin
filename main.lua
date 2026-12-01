@@ -66,6 +66,7 @@ local original_paintTo = ReaderView.paintTo
 local patch_installed = false
 local menu_patch_installed = false
 local header_paint_error_logged = false
+local TIME_REFRESH_DELAY_S = 2
 local refreshReader
 local refreshHeader
 local applyHeaderMargin
@@ -949,11 +950,31 @@ function ReaderHeader:scheduleTimeRefresh()
     self._time_refresh_callback = function()
         self._time_refresh_callback = nil
         if self:shouldAutoUpdateTime() then
-            refreshHeader(self.ui)
+            if self:isReaderTopmost() then
+                refreshHeader(self.ui)
+            end
             self:scheduleTimeRefresh()
         end
     end
-    UIManager:scheduleIn(60 - (os.time() % 60), self._time_refresh_callback)
+    -- Fire a few seconds *after* the minute changes, never exactly on it.
+    -- On Kindle the system (framework/pillow) also redraws its own clock into
+    -- the framebuffer right at :00. When our partial header refresh raced with
+    -- it, the top part of the system clock leaked onto the screen as a stray
+    -- half-cut "14:30" in the top-left corner until the next page turn.
+    -- Repainting a moment later overwrites those pixels instead. It also
+    -- guarantees the new minute is shown (timers may fire slightly early).
+    local seconds = tonumber(os.date("%S")) or (os.time() % 60)
+    UIManager:scheduleIn(60 - seconds + TIME_REFRESH_DELAY_S, self._time_refresh_callback)
+end
+
+function ReaderHeader:isReaderTopmost()
+    -- Don't repaint the header while a menu or dialog covers the reader
+    -- (same idea as ReaderFooter:shouldBeRepainted()).
+    if not UIManager.getTopmostVisibleWidget then
+        return true
+    end
+    local top_widget = UIManager:getTopmostVisibleWidget()
+    return top_widget == nil or top_widget == self.ui or top_widget.name == "ReaderUI"
 end
 
 function ReaderHeader:init()
